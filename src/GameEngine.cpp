@@ -15,8 +15,8 @@
 GameEngine::GameEngine()
     : m_window(sf::VideoMode::getFullscreenModes()[0], "RPG Battle Game", sf::State::Fullscreen)
     , m_view(sf::FloatRect({0.f, 0.f}, {static_cast<float>(m_window.getSize().x), static_cast<float>(m_window.getSize().y)}))
-    , m_currentState(GameState::MAIN_MENU)
-    , m_nextState(GameState::MAIN_MENU)
+    , m_currentState(GameState::SPLASH)
+    , m_nextState(GameState::SPLASH)
     , m_isSolo(true)
     , m_pickingTeammate(false)
     , m_selectedMenuItem(0)
@@ -27,6 +27,8 @@ GameEngine::GameEngine()
 {
     std::srand(static_cast<unsigned int>(std::time(nullptr)));
     initWindow();
+    initSplash();
+    initLoading();
     initWorld();
     initMenu(); 
     initCodex();
@@ -36,13 +38,20 @@ GameEngine::GameEngine()
     m_fadeOverlay.setSize(sf::Vector2f(m_window.getSize()));
     m_fadeOverlay.setFillColor(sf::Color(0, 0, 0, 0));
     
-    if (m_menuMusic.openFromFile("audio/menu.ogg")) { m_menuMusic.setLooping(true); m_menuMusic.play(); }
-    m_battleMusic.openFromFile("audio/battle.ogg");
+    // Load short sound effects
+    AudioManager::loadSound("hurt", "audio/classic_hurt.wav");
+    AudioManager::loadSound("coin", "audio/coinpickup.wav");
+    AudioManager::loadSound("potion", "audio/potionpickup.wav");
+    AudioManager::loadSound("explosion", "audio/explosion.wav");
+    AudioManager::loadSound("barb_death", "audio/barbdeath.wav");
+    AudioManager::loadSound("queen_death", "audio/queendeath.wav");
+
+    // Start Menu Music (will be triggered after loading)
+
     m_arrowTex = TextureManager::get("queen_arrow");
     m_knifeTex = TextureManager::get("joker_dagger");
     m_fireballTex = TextureManager::get("dragon_fireball");
     m_explosionTex = TextureManager::get("explosion");
-    m_battleMusic.setLooping(true);
     updateBackgroundTexture("bg1");
 }
 
@@ -153,10 +162,11 @@ void GameEngine::initMenu()
 {
     sf::Vector2f windowSize = sf::Vector2f(m_window.getSize());
     float centerX = windowSize.x / 2.f;
+    float leftShiftX = windowSize.x * 0.28f; // Move UI to the left to clear the barbarian on the right
 
     m_menuLogo = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture("pics/heading.png"));
     m_menuLogo->setScale({1.1f, 1.1f}); m_menuLogo->setOrigin({m_menuLogo->getLocalBounds().size.x / 2.f, m_menuLogo->getLocalBounds().size.y / 2.f});
-    m_menuLogo->setPosition({centerX, windowSize.y * 0.25f});
+    m_menuLogo->setPosition(sf::Vector2f(leftShiftX, windowSize.y * 0.25f));
 
     auto setupTextWithShadow = [&](std::unique_ptr<sf::Text>& text, std::unique_ptr<sf::Text>& shadow, const std::string& str, int size, sf::Vector2f pos, sf::Color color) {
         shadow = std::make_unique<sf::Text>(m_font, str, size);
@@ -167,55 +177,40 @@ void GameEngine::initMenu()
         text->setPosition(pos);
     };
 
-    setupTextWithShadow(m_startButton, m_startButtonShadow, "START ADVENTURE", 50, {centerX, windowSize.y * 0.45f}, sf::Color::White);
-    setupTextWithShadow(m_codexButton, m_codexShadow, "CHARACTERS & LOOT", 50, {centerX, windowSize.y * 0.55f}, sf::Color::White);
-    setupTextWithShadow(m_settingsButton, m_settingsShadow, "SETTINGS", 50, {centerX, windowSize.y * 0.65f}, sf::Color::White);
-    setupTextWithShadow(m_exitButton, m_exitShadow, "EXIT TO DESKTOP", 50, {centerX, windowSize.y * 0.75f}, sf::Color::White);
+    setupTextWithShadow(m_startButton, m_startButtonShadow, "START ADVENTURE", 50, sf::Vector2f(leftShiftX, windowSize.y * 0.45f), sf::Color::White);
+    setupTextWithShadow(m_codexButton, m_codexShadow, "CHARACTERS & LOOT", 50, sf::Vector2f(leftShiftX, windowSize.y * 0.55f), sf::Color::White);
+    setupTextWithShadow(m_settingsButton, m_settingsShadow, "SETTINGS", 50, sf::Vector2f(leftShiftX, windowSize.y * 0.65f), sf::Color::White);
+    setupTextWithShadow(m_exitButton, m_exitShadow, "EXIT TO DESKTOP", 50, sf::Vector2f(leftShiftX, windowSize.y * 0.75f), sf::Color::White);
 
     m_modeTitle = std::make_unique<sf::Text>(m_font, "SELECT GAME MODE", 80);
-    m_modeTitle->setFillColor(sf::Color::White); m_modeTitle->setOrigin({m_modeTitle->getLocalBounds().size.x / 2.f, m_modeTitle->getLocalBounds().size.y / 2.f});
-    m_modeTitle->setPosition({centerX, windowSize.y * 0.25f});
+    m_modeTitle->setFillColor(sf::Color::White); 
+    m_modeTitle->setOutlineColor(sf::Color::Black);
+    m_modeTitle->setOutlineThickness(3.f);
+    m_modeTitle->setOrigin({m_modeTitle->getLocalBounds().size.x / 2.f, m_modeTitle->getLocalBounds().size.y / 2.f});
+    m_modeTitle->setPosition(sf::Vector2f(centerX, windowSize.y * 0.25f));
 
-    setupTextWithShadow(m_soloButton, m_soloShadow, "GO SOLO", 60, {centerX, windowSize.y * 0.5f}, sf::Color::White);
-    setupTextWithShadow(m_teamButton, m_teamShadow, "TEAM UP", 60, {centerX, windowSize.y * 0.65f}, sf::Color::White);
+    setupTextWithShadow(m_soloButton, m_soloShadow, "GO SOLO", 60, sf::Vector2f(centerX, windowSize.y * 0.5f), sf::Color::White);
+    setupTextWithShadow(m_teamButton, m_teamShadow, "TEAM UP", 60, sf::Vector2f(centerX, windowSize.y * 0.65f), sf::Color::White);
 
     m_selectionTitle = std::make_unique<sf::Text>(m_font, "CHOOSE YOUR HERO", 90);
-    m_selectionTitle->setFillColor(sf::Color::White); m_selectionTitle->setOrigin({m_selectionTitle->getLocalBounds().size.x / 2.f, m_selectionTitle->getLocalBounds().size.y / 2.f});
-    m_selectionTitle->setPosition({centerX, windowSize.y * 0.2f});
+    m_selectionTitle->setFillColor(sf::Color::White);
+    m_selectionTitle->setOutlineColor(sf::Color::Black);
+    m_selectionTitle->setOutlineThickness(3.f);
+    m_selectionTitle->setOrigin({m_selectionTitle->getLocalBounds().size.x / 2.f, m_selectionTitle->getLocalBounds().size.y / 2.f});
+    m_selectionTitle->setPosition(sf::Vector2f(centerX, windowSize.y * 0.2f));
 
-    setupTextWithShadow(m_bkButton, m_bkShadow, "BARBARIAN KING", 40, {centerX - 280.f, windowSize.y * 0.75f}, sf::Color::White);
-    setupTextWithShadow(m_aqButton, m_aqShadow, "ARCHER QUEEN", 40, {centerX + 280.f, windowSize.y * 0.75f}, sf::Color::White);
+    setupTextWithShadow(m_bkButton, m_bkShadow, "BARBARIAN KING", 40, sf::Vector2f(centerX - 280.f, windowSize.y * 0.75f), sf::Color::White);
+    setupTextWithShadow(m_aqButton, m_aqShadow, "ARCHER QUEEN", 40, sf::Vector2f(centerX + 280.f, windowSize.y * 0.75f), sf::Color::White);
 
     m_bkPreview = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture("pics/barbarian_king.png"));
     m_bkPreview->setScale({1.7f, 1.7f}); m_bkPreview->setOrigin({m_bkPreview->getLocalBounds().size.x / 2.f, m_bkPreview->getLocalBounds().size.y / 2.f});
-    m_bkPreview->setPosition({centerX - 280.f, windowSize.y * 0.55f});
+    m_bkPreview->setPosition(sf::Vector2f(windowSize.x / 2.f - 280.f, windowSize.y * 0.55f));
 
     m_aqPreview = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture("pics/archer_queen.png"));
     m_aqPreview->setScale({1.7f, 1.7f}); m_aqPreview->setOrigin({m_aqPreview->getLocalBounds().size.x / 2.f, m_aqPreview->getLocalBounds().size.y / 2.f});
-    m_aqPreview->setPosition({centerX + 280.f, windowSize.y * 0.55f});
+    m_aqPreview->setPosition(sf::Vector2f(windowSize.x / 2.f + 280.f, windowSize.y * 0.55f));
 
-    sf::Vector2f btlCen(centerX, windowSize.y / 2.f);
-    auto addDeco = [&](const std::string& tex, sf::Vector2f pos, float sc, bool fly) {
-        auto s = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture(tex));
-        s->setScale({sc, sc}); s->setOrigin({s->getLocalBounds().size.x / 2.f, s->getLocalBounds().size.y / 2.f});
-        s->setPosition(pos); s->setColor({255, 255, 255, 210}); 
-        m_menuDecorations.push_back({std::move(s), pos, fly, (float)(std::rand()%100)/10.f});
-    };
-    addDeco("pics/barbarian_king.png", btlCen + sf::Vector2f(-60, 0), 0.6f, false);
-    addDeco("pics/archer_queen.png", btlCen + sf::Vector2f(60, 0), 0.6f, false);
-    
-    // Joker attackers
-    addDeco("pics/joker_attack0.png", btlCen + sf::Vector2f(-180, 20), 1.0f, false);
-    addDeco("pics/joker_attack0.png", btlCen + sf::Vector2f(180, 20), 1.0f, false);
-    
-    // Explosions on the ground
-    addDeco("pics/explosion.png", btlCen + sf::Vector2f(0, 50), 0.6f, false);
-    addDeco("pics/explosion.png", btlCen + sf::Vector2f(-120, 40), 0.4f, false);
-    addDeco("pics/explosion.png", btlCen + sf::Vector2f(120, 40), 0.4f, false);
-
-    for(int i=0; i<8; ++i) { float a=i*0.785f; addDeco("pics/goblin.png", btlCen + sf::Vector2f(std::cos(a)*450, std::sin(a)*300), 0.5f, false); }
-    addDeco("pics/dragon_attack1.png", {centerX-350, windowSize.y*0.25f}, 1.1f, true);
-    addDeco("pics/dragon_attack1.png", {centerX+350, windowSize.y*0.25f}, 1.1f, true);
+    m_menuDecorations.clear();
 
     updateMenuStyles();
 }
@@ -280,8 +275,11 @@ void GameEngine::initSettings()
     m_musicToggleText = std::make_unique<sf::Text>(m_font, "Music: ON", 50);
     m_musicToggleText->setPosition({centerX, winSize.y * 0.35f});
 
+    m_sfxToggleText = std::make_unique<sf::Text>(m_font, "SFX: ON", 50);
+    m_sfxToggleText->setPosition({centerX, winSize.y * 0.43f});
+
     m_difficultyToggleText = std::make_unique<sf::Text>(m_font, "Difficulty: NORMAL", 50);
-    m_difficultyToggleText->setPosition({centerX, winSize.y * 0.45f});
+    m_difficultyToggleText->setPosition({centerX, winSize.y * 0.51f});
 
     std::string ctrlStr = "CONTROLS\n\nW, A, S, D  -  Move\nSPACE  -  Attack / Dash\nESC  -  Pause Game";
     m_controlsListText = std::make_unique<sf::Text>(m_font, ctrlStr, 30);
@@ -364,18 +362,17 @@ void GameEngine::handleSettingsInput(const sf::Event& event)
     if (m_isTransitioning) return;
     bool hovering = false;
     if (const auto* k = event.getIf<sf::Event::KeyPressed>()) {
-        if(k->code==sf::Keyboard::Key::W||k->code==sf::Keyboard::Key::Up) m_selectedMenuItem = (m_selectedMenuItem + 2) % 3;
-        else if(k->code==sf::Keyboard::Key::S||k->code==sf::Keyboard::Key::Down) m_selectedMenuItem = (m_selectedMenuItem + 1) % 3;
+        if(k->code==sf::Keyboard::Key::W||k->code==sf::Keyboard::Key::Up) m_selectedMenuItem = (m_selectedMenuItem + 3) % 4;
+        else if(k->code==sf::Keyboard::Key::S||k->code==sf::Keyboard::Key::Down) m_selectedMenuItem = (m_selectedMenuItem + 1) % 4;
         else if(k->code==sf::Keyboard::Key::Enter||k->code==sf::Keyboard::Key::Space){
             if(m_selectedMenuItem == 0) {
-                m_isMusicOn = !m_isMusicOn;
-                m_musicToggleText->setString(m_isMusicOn ? "Music: ON" : "Music: OFF");
-                m_menuMusic.setVolume(m_isMusicOn ? 100.f : 0.f);
-                m_battleMusic.setVolume(m_isMusicOn ? 100.f : 0.f);
+                AudioManager::toggleMusic();
             } else if(m_selectedMenuItem == 1) {
+                AudioManager::toggleSFX();
+            } else if(m_selectedMenuItem == 2) {
                 m_isHardMode = !m_isHardMode;
                 m_difficultyMultiplier = m_isHardMode ? 1.2f : 1.0f;
-                m_difficultyToggleText->setString(m_isHardMode ? "Difficulty: HARD" : "Difficulty: NORMAL");
+                if (m_difficultyToggleText) m_difficultyToggleText->setString(m_isHardMode ? "Difficulty: HARD" : "Difficulty: NORMAL");
             } else {
                 startTransition(GameState::MAIN_MENU);
             }
@@ -393,14 +390,13 @@ void GameEngine::handleSettingsInput(const sf::Event& event)
         if(c->button==sf::Mouse::Button::Left){
             sf::Vector2f p = m_window.mapPixelToCoords(c->position);
             if(m_musicToggleText->getGlobalBounds().contains(p)) {
-                m_isMusicOn = !m_isMusicOn;
-                m_musicToggleText->setString(m_isMusicOn ? "Music: ON" : "Music: OFF");
-                m_menuMusic.setVolume(m_isMusicOn ? 100.f : 0.f);
-                m_battleMusic.setVolume(m_isMusicOn ? 100.f : 0.f);
+                AudioManager::toggleMusic();
+            } else if(m_sfxToggleText->getGlobalBounds().contains(p)) {
+                AudioManager::toggleSFX();
             } else if(m_difficultyToggleText->getGlobalBounds().contains(p)) {
                 m_isHardMode = !m_isHardMode;
                 m_difficultyMultiplier = m_isHardMode ? 1.2f : 1.0f;
-                m_difficultyToggleText->setString(m_isHardMode ? "Difficulty: HARD" : "Difficulty: NORMAL");
+                if (m_difficultyToggleText) m_difficultyToggleText->setString(m_isHardMode ? "Difficulty: HARD" : "Difficulty: NORMAL");
             } else if(m_settingsBackButton->getGlobalBounds().contains(p)) startTransition(GameState::MAIN_MENU);
         }
     }
@@ -506,17 +502,27 @@ void GameEngine::updateMenuStyles() {
 
 void GameEngine::updateSettingsStyles() {
     auto centerText = [](std::unique_ptr<sf::Text>& t, float x, float y) {
+        if (!t) return;
         t->setOrigin({t->getLocalBounds().size.x / 2.f, 0.f});
         t->setPosition({x, y});
     };
     sf::Vector2f winSize = (sf::Vector2f)m_window.getSize();
     float centerX = winSize.x / 2.f;
     centerText(m_musicToggleText, centerX, winSize.y * 0.35f);
-    centerText(m_difficultyToggleText, centerX, winSize.y * 0.45f);
+    centerText(m_sfxToggleText, centerX, winSize.y * 0.43f);
+    centerText(m_difficultyToggleText, centerX, winSize.y * 0.51f);
     centerText(m_settingsBackButton, centerX, winSize.y * 0.85f);
-    m_musicToggleText->setFillColor(m_selectedMenuItem == 0 ? sf::Color(255, 215, 0) : sf::Color::White);
-    m_difficultyToggleText->setFillColor(m_selectedMenuItem == 1 ? sf::Color(255, 215, 0) : sf::Color::White);
-    m_settingsBackButton->setFillColor(m_selectedMenuItem == 2 ? sf::Color(255, 215, 0) : sf::Color::White);
+
+    if (m_musicToggleText) {
+        m_musicToggleText->setString(AudioManager::isMusicMuted() ? "Music: OFF" : "Music: ON");
+        m_musicToggleText->setFillColor(m_selectedMenuItem == 0 ? sf::Color(255, 215, 0) : sf::Color::White);
+    }
+    if (m_sfxToggleText) {
+        m_sfxToggleText->setString(AudioManager::isSFXMuted() ? "SFX: OFF" : "SFX: ON");
+        m_sfxToggleText->setFillColor(m_selectedMenuItem == 1 ? sf::Color(255, 215, 0) : sf::Color::White);
+    }
+    if (m_difficultyToggleText) m_difficultyToggleText->setFillColor(m_selectedMenuItem == 2 ? sf::Color(255, 215, 0) : sf::Color::White);
+    if (m_settingsBackButton) m_settingsBackButton->setFillColor(m_selectedMenuItem == 3 ? sf::Color(255, 215, 0) : sf::Color::White);
 }
 
 void GameEngine::updatePauseStyles() {
@@ -593,6 +599,33 @@ void GameEngine::processInput()
 void GameEngine::update(float deltaTime)
 {
     m_totalTime += deltaTime;
+
+    if (m_currentState == GameState::SPLASH) {
+        if (!m_introSoundPlayed) {
+            AudioManager::playMusic("intro_theme", "audio/intro.wav", false);
+            m_introSoundPlayed = true;
+        }
+        m_splashTimer += deltaTime;
+        if (m_splashTimer >= m_maxSplashTime) {
+            m_currentState = GameState::LOADING;
+        }
+        return;
+    }
+
+    if (m_currentState == GameState::LOADING) {
+        m_loadingTimer += deltaTime;
+        float progress = std::min(m_loadingTimer / m_maxLoadingTime, 1.0f);
+        m_progressBarInner.setSize({600.f * progress, 26.f});
+
+        if (m_loadingTimer >= m_maxLoadingTime) {
+            m_currentState = GameState::MAIN_MENU;
+            AudioManager::playMusic("menu_theme", "audio/menu.ogg", true);
+            updateMenuStyles();
+            updateBackgroundTexture("mainmenu");
+        }
+        return;
+    }
+
     if (m_isTransitioning)
     {
         m_transitionTimer -= deltaTime; m_fadeAlpha += (255.f / 0.4f) * deltaTime;
@@ -602,25 +635,27 @@ void GameEngine::update(float deltaTime)
             m_fadeAlpha = 0.f; 
             m_fadeOverlay.setFillColor(sf::Color(0, 0, 0, 0)); 
             if (m_nextState == GameState::MAIN_MENU) { 
-                m_battleMusic.stop(); 
-                m_menuMusic.play(); 
+                AudioManager::playMusic("menu_theme", "audio/menu.ogg", true);
                 m_pickingTeammate = false; 
                 m_selectionTitle->setString("CHOOSE YOUR HERO"); 
                 resetGameState(); 
             } 
+            else if (m_nextState == GameState::PLAYING) {
+                AudioManager::playMusic("battle_theme", "audio/battle.ogg", true);
+            }
             m_currentState = m_nextState; 
             m_selectedMenuItem = 0; 
-            if (m_currentState == GameState::MAIN_MENU) { updateMenuStyles(); updateBackgroundTexture("bg1"); }
-            else if (m_currentState == GameState::MODE_SELECTION) updateModeStyles(); 
-            else if (m_currentState == GameState::SETTINGS) { updateSettingsStyles(); updateBackgroundTexture("bg1"); }
-            else if (m_currentState == GameState::PAUSED) updatePauseStyles();
-            else if (m_currentState == GameState::CODEX) { updateBackgroundTexture("bg1"); }
+            if (m_currentState == GameState::MAIN_MENU) { updateMenuStyles(); updateBackgroundTexture("mainmenu"); }
+            else if (m_currentState == GameState::MODE_SELECTION) { updateModeStyles(); updateBackgroundTexture("mainmenu"); }
             else if (m_currentState == GameState::HERO_SELECTION) { 
                 updateSelectionStyles(); 
                 m_selectionTitle->setString(m_pickingTeammate ? "CHOOSE YOUR TEAMMATE" : "CHOOSE YOUR HERO"); 
                 m_selectionTitle->setOrigin({m_selectionTitle->getLocalBounds().size.x / 2.f, m_selectionTitle->getLocalBounds().size.y / 2.f}); 
-                updateBackgroundTexture("bg1");
+                updateBackgroundTexture("mainmenu");
             } 
+            else if (m_currentState == GameState::SETTINGS) { updateSettingsStyles(); updateBackgroundTexture("mainmenu"); }
+            else if (m_currentState == GameState::CODEX) { updateBackgroundTexture("mainmenu"); }
+            else if (m_currentState == GameState::PLAYING) updateBackgroundTexture("bg1");
         }
         return; 
     }
@@ -633,14 +668,6 @@ void GameEngine::update(float deltaTime)
 
     if (m_currentState == GameState::PAUSED) return;
 
-    if (m_currentState == GameState::MAIN_MENU) {
-        for (auto& deco : m_menuDecorations) {
-            if (deco.isFlying) {
-                float y = deco.basePos.y + std::sin(m_totalTime * 1.5f + deco.hoverOffset) * 40.f;
-                deco.sprite->setPosition({deco.basePos.x, y});
-            }
-        }
-    }
     if (m_currentState == GameState::PLAYING)
     {
         updateWaveLogic(deltaTime);
@@ -947,6 +974,12 @@ void GameEngine::collectLoot(LootType type)
     Hero* hero = dynamic_cast<Hero*>(m_hero.get());
     if (!hero) return;
 
+    if (type == LootType::COIN_SINGLE || type == LootType::COIN_BAG || type == LootType::COIN_BOX) {
+        AudioManager::playSound("coin", 80.0f);
+    } else {
+        AudioManager::playSound("potion", 80.0f);
+    }
+
     switch (type) {
         case LootType::COIN_SINGLE: m_gold += 10; break;
         case LootType::COIN_BAG:    m_gold += 50; break;
@@ -1057,6 +1090,7 @@ void GameEngine::updateWaveLogic(float deltaTime)
 
     // Check for wave clear
     if (m_enemies.empty() && m_enemiesSpawned >= m_waveQuota && !m_isVictory) {
+        m_wavesCleared++; // Correctly track cleared waves
         if (m_currentWave == 4) {
             m_isVictory = true;
             m_maxWaveSurvived = 4;
@@ -1168,6 +1202,7 @@ void GameEngine::spawnProjectile(Character* shooter, Character* target, const st
 
 void GameEngine::spawnExplosion(sf::Vector2f pos)
 {
+    AudioManager::playSound("explosion", 85.0f);
     m_explosions.emplace_back(m_explosionTex);
     auto& ex = m_explosions.back();
     ex.sprite.setOrigin({ex.sprite.getLocalBounds().size.x / 2.f, ex.sprite.getLocalBounds().size.y / 2.f});
@@ -1190,15 +1225,24 @@ void GameEngine::drawBackground()
 }
 
 void GameEngine::updateBackgroundTexture(const std::string& textureKey) {
-    if (!m_backgroundSprite) m_backgroundSprite = std::make_unique<sf::Sprite>(TextureManager::get(textureKey));
-    else m_backgroundSprite->setTexture(TextureManager::get(textureKey));
+    std::string path = "pics/" + textureKey + ".png";
+    if (textureKey == "mainmenu") path = "pics/mainmenu.jpg";
     
-    sf::Vector2u windowSize = m_window.getSize();
-    sf::Vector2u textureSize = m_backgroundSprite->getTexture().getSize();
-    m_backgroundSprite->setScale({
-        static_cast<float>(windowSize.x) / textureSize.x,
-        static_cast<float>(windowSize.y) / textureSize.y
-    });
+    sf::Texture& tex = const_cast<sf::Texture&>(TextureManager::getInstance().getTexture(path));
+    
+    if (!m_backgroundSprite) m_backgroundSprite = std::make_unique<sf::Sprite>(tex);
+    else m_backgroundSprite->setTexture(tex, true); // true to reset the texture rect
+    
+    sf::Vector2f viewSize = m_view.getSize();
+    sf::Vector2u textureSize = tex.getSize();
+    
+    m_backgroundSprite->setPosition({0.f, 0.f});
+    if (textureSize.x > 0 && textureSize.y > 0) {
+        m_backgroundSprite->setScale({
+            viewSize.x / textureSize.x,
+            viewSize.y / textureSize.y
+        });
+    }
 }
 
 void GameEngine::drawMenu()
@@ -1235,6 +1279,12 @@ void GameEngine::render()
 
     switch (m_currentState)
     {
+    case GameState::SPLASH:
+        renderSplash();
+        break;
+    case GameState::LOADING:
+        renderLoading();
+        break;
     case GameState::MAIN_MENU:
         drawBackground();
         drawMenu();
@@ -1308,6 +1358,7 @@ void GameEngine::renderSettings()
 {
     if (m_settingsTitle) m_window.draw(*m_settingsTitle);
     if (m_musicToggleText) m_window.draw(*m_musicToggleText);
+    if (m_sfxToggleText) m_window.draw(*m_sfxToggleText);
     if (m_difficultyToggleText) m_window.draw(*m_difficultyToggleText);
     if (m_controlsListText) m_window.draw(*m_controlsListText);
     if (m_settingsBackButton) m_window.draw(*m_settingsBackButton);
@@ -1366,7 +1417,7 @@ void GameEngine::renderGameOverSummary()
         m_summaryCoinsText->setPosition({winSz.x / 2.f, winSz.y * 0.45f});
         m_window.draw(*m_summaryCoinsText);
         
-        m_summaryWavesText->setString("WAVES SURVIVED: " + std::to_string(m_maxWaveSurvived) + " / 4");
+        m_summaryWavesText->setString("WAVES CLEARED: " + std::to_string(m_wavesCleared) + " / 4" + (m_isVictory ? " (VICTORY!)" : " (DEFEAT)"));
         m_summaryWavesText->setOrigin({m_summaryWavesText->getLocalBounds().size.x / 2.f, m_summaryWavesText->getLocalBounds().size.y / 2.f});
         m_summaryWavesText->setPosition({winSz.x / 2.f, winSz.y * 0.54f});
         m_window.draw(*m_summaryWavesText);
@@ -1375,4 +1426,66 @@ void GameEngine::renderGameOverSummary()
         m_summaryPromptText->setPosition({winSz.x / 2.f, winSz.y * 0.72f});
         m_window.draw(*m_summaryPromptText);
     }
+}
+
+void GameEngine::initLoading()
+{
+    sf::Vector2f winSize = (sf::Vector2f)m_window.getSize();
+    
+    // Background
+    sf::Texture& tex = const_cast<sf::Texture&>(TextureManager::getInstance().getTexture("pics/loading.jpg"));
+    m_loadingBackground = std::make_unique<sf::Sprite>(tex);
+    m_loadingBackground->setScale({
+        winSize.x / tex.getSize().x,
+        winSize.y / tex.getSize().y
+    });
+
+    // Progress Bar
+    float barWidth = 600.f;
+    float barHeight = 30.f;
+    float centerX = winSize.x / 2.f;
+    float bottomY = winSize.y * 0.85f;
+
+    m_progressBarOuter.setSize({barWidth, barHeight});
+    m_progressBarOuter.setFillColor(sf::Color(50, 50, 50));
+    m_progressBarOuter.setOutlineColor(sf::Color::Black);
+    m_progressBarOuter.setOutlineThickness(2.f);
+    m_progressBarOuter.setOrigin({barWidth / 2.f, barHeight / 2.f});
+    m_progressBarOuter.setPosition({centerX, bottomY});
+
+    m_progressBarInner.setSize({0.f, 26.f});
+    m_progressBarInner.setFillColor(sf::Color(0, 191, 255)); // Bright Blue
+    m_progressBarInner.setOrigin({barWidth / 2.f - 2.f, 13.f});
+    m_progressBarInner.setPosition({centerX, bottomY});
+
+    m_loadingText = std::make_unique<sf::Text>(m_font, "Entering the Arena...", 30);
+    m_loadingText->setFillColor(sf::Color::White);
+    m_loadingText->setOrigin({m_loadingText->getLocalBounds().size.x / 2.f, 0.f});
+    m_loadingText->setPosition({centerX, bottomY - 60.f});
+}
+
+void GameEngine::renderLoading()
+{
+    if (m_loadingBackground) m_window.draw(*m_loadingBackground);
+    m_window.draw(m_progressBarOuter);
+    m_window.draw(m_progressBarInner);
+    if (m_loadingText) m_window.draw(*m_loadingText);
+}
+
+void GameEngine::initSplash()
+{
+    sf::Vector2f winSize = (sf::Vector2f)m_window.getSize();
+    sf::Texture& tex = const_cast<sf::Texture&>(TextureManager::getInstance().getTexture("pics/heading.png"));
+    m_splashSprite = std::make_unique<sf::Sprite>(tex);
+    
+    // Center the splash logo
+    m_splashSprite->setOrigin({tex.getSize().x / 2.f, tex.getSize().y / 2.f});
+    m_splashSprite->setPosition({winSize.x / 2.f, winSize.y / 2.f});
+    m_splashSprite->setScale({1.5f, 1.5f}); // Make it slightly larger for the splash
+}
+
+void GameEngine::renderSplash()
+{
+    m_window.clear(sf::Color::Black);
+    if (m_splashSprite) m_window.draw(*m_splashSprite);
 }

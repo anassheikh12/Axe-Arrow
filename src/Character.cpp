@@ -1,5 +1,6 @@
 #include "Character.h"
 #include "TextureManager.h"
+#include "AudioManager.h"
 #include <iostream>
 #include <algorithm>
 
@@ -45,6 +46,7 @@ void Character::takeDamage(float dmg)
         m_currentHealth = 0;
         setState(State::DEATH);
     } else {
+        AudioManager::playSound("hurt", 70.0f);
         setState(State::HURT);
         m_flashTimer = 0.2f;
         // Hit Stutter
@@ -66,6 +68,12 @@ void Character::setState(State state)
     m_currentState = state;
     m_currentFrame = 0;
     m_animationTimer = 0.f;
+
+    if (state == State::DEATH) {
+        if (m_name == "Barbarian King") AudioManager::playSound("barb_death", 100.0f);
+        else if (m_name == "Archer Queen") AudioManager::playSound("queen_death", 100.0f);
+    }
+
     if (state == State::ATTACK) m_hasSpawnedProjectile = false;
 }
 

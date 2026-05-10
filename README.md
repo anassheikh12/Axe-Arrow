@@ -1,4 +1,4 @@
-# ⚔️ Rise of the Heroes: Rogue Survival
+# ⚔️ AXE & ARROW: Shadow of the Rogue
 
 An action-packed, wave-based 2D top-down RPG Survival game developed in C++ using the **Simple and Fast Multimedia Library (SFML 3.0)**. This project was designed and implemented as a semester-end project for the **Object-Oriented Programming (OOP - CS1004)** course at **FAST-NUCES**.
 
@@ -10,8 +10,12 @@ The game features a robust **Multi-State Game Engine**, **Dynamic Background Sca
 
 The core architecture has been overhauled into a comprehensive state-driven engine, allowing for seamless navigation between gameplay and management screens:
 
+### 🎬 Cinematic Startup Sequence
+* **Splash Screen:** A high-impact intro featuring the game's logo on a pitch-black background with the primary theme music starting immediately.
+* **Dynamic Loading:** A 1.5s professional loading sequence with a functional progress bar and "Entering the Arena" status messages, emulating AAA titles like Clash Royale.
+
 ### 🏠 Main Menu
-A cinematic landing page featuring 4-button navigation, dynamic sprite decorations, and a smooth "fading" transition system. Start your adventure, browse the library, or tweak your performance settings.
+A premium landing page featuring the new `mainmenu.jpg` environmental backdrop. The UI has been intelligently shifted to the left to complement the artwork, providing a cleaner, more focused entry point.
 
 ### 📜 Interactive Character & Loot Codex
 A split-screen encyclopedia detailing every hero, enemy, and item in the game.
@@ -19,10 +23,10 @@ A split-screen encyclopedia detailing every hero, enemy, and item in the game.
 * **Right Panel:** Comprehensive combat statistics (HP, Speed, Damage, Cooldown) and unique lore descriptions.
 * **Controls:** Cycle through the database using the Left/Right Arrow keys.
 
-### ⚙️ Settings & Performance
-* **Music Toggle:** Global audio control for both Menu and Battle soundtracks.
-* **Difficulty Scaling (Hard Mode):** An optional toggle that applies a **1.2x multiplier** to all Enemy HP and Attack Damage, providing an extra challenge for veteran players.
-* **Controls Reference:** Built-in guide for all movement and combat keybinds.
+### ⚙️ Settings & Audio Control
+* **Independent Audio Toggles:** Separate controls for **Background Music** and **Sound Effects (SFX)**, allowing players to mute combat sounds while keeping the music active (or vice versa).
+* **Difficulty Scaling (Hard Mode):** An optional toggle that applies a **1.2x multiplier** to all Enemy HP and Attack Damage.
+* **Improved Legibility:** All selection headings now feature dark outlines to ensure 100% visibility against vibrant backgrounds.
 
 ### ⏸️ In-Game Pause System
 Pressing **ESC** during active gameplay instantly freezes all character movement, projectile physics, and wave timers. The pause overlay allows you to adjust settings mid-battle or return to the menu safely.
@@ -33,27 +37,27 @@ Pressing **ESC** during active gameplay instantly freezes all character movement
 
 We have transitioned from a tile-based grid system to a **Single-Image Dynamic Background** architecture.
 * **Environmental Swapping:** The world backdrop automatically swaps based on your progress:
-    * **MainMenu / Wave 1:** Greenery/Meadows (`bg1.png`)
+    * **MainMenu / Selection Screens:** Premium Cinematic Backdrop (`mainmenu.jpg`)
+    * **Wave 1:** Greenery/Meadows (`bg1.png`)
     * **Wave 2:** Forest Depths (`bg2.png`)
     * **Wave 3:** Mountain Highlands (`bg3.png`)
     * **Wave 4:** Volcanic Lair (`bg4.png`)
-* **Aspect Ratio Scaling:** A custom scaling algorithm ensures that every background perfectly fits your window boundaries, maintaining visual immersion regardless of resolution.
+* **Global Scaling:** A robust scaling algorithm ensures that every background fills the entire screen (handling both Window and View boundaries) regardless of monitor resolution.
 
 ---
 
 ## ✨ Technical Highlights
 
 ### 🤖 1. Advanced Object-Oriented Design (OOP)
-* **Singleton Pattern:** The `TextureManager` ensures optimal GPU memory usage by caching and sharing assets.
+* **Singleton Pattern:** The `TextureManager` and `AudioManager` ensure optimal memory usage and centralized state control.
 * **Inheritance & State Control:** A unified `Character` base class manages complex states: `IDLE`, `MOVING`, `ATTACK`, `HURT`, and `DEATH`.
 
 ### 🛡️ 2. Custom Physics & Collision
-* **Anti-Stacking Logic:** Entities use a separation force algorithm to prevent overlapping, ensuring clear visual identification of targets.
-* **Projectile Systems:** Physics-based arrows, daggers, and fireballs with AOE (Area of Effect) explosion logic for Boss attacks.
+* **Anti-Stacking Logic:** Entities use a separation force algorithm to prevent overlapping.
+* **Projectile Systems:** Physics-based arrows, daggers, and fireballs with AOE (Area of Effect) explosion logic.
 
-### 🧪 3. Interactive Loot & Buffs
-* **Weighted Drops:** Defeated enemies drop potions (Heal, Speed, Strength) or Gold Chests based on randomized probability matrices.
-* **Status Effects:** Potions grant temporary stat boosts and visual feedback (sprite tinting) to indicate active buffs.
+### 🧪 3. Corrected Wave Statistics
+* **Wave Cleared Tracking:** Implemented a dedicated `m_wavesCleared` system to accurately report completion stats (e.g., "Cleared: 3 / 4") on the Game Over screen, regardless of which wave you perished in.
 
 ---
 
@@ -87,5 +91,5 @@ g++ src/*.cpp -I"include" -lsfml-graphics -lsfml-window -lsfml-system -lsfml-aud
 ## 🎓 Academic Context
 * **Course:** Object-Oriented Programming (CS1004)
 * **Institution:** FAST-NUCES (Karachi Campus)
-* **Development Timeline:** May 2026
 * **Lead Developer:** Anas Sheikh
+* **Timeline:** May 2026

@@ -1,6 +1,7 @@
 #pragma once
 #include <SFML/Graphics.hpp>
 #include <SFML/Audio.hpp>
+#include "AudioManager.h"
 #include <vector>
 #include <memory>
 #include <optional>
@@ -20,6 +21,8 @@ class GameEngine
 public:
     enum class GameState
     {
+        SPLASH,
+        LOADING,
         MAIN_MENU,
         MODE_SELECTION,
         HERO_SELECTION,
@@ -75,6 +78,10 @@ private:
     void renderCodex();
     void renderPause();
     void renderGameOverSummary();
+    void renderLoading(); // New loading screen render logic
+    void renderSplash();  // New splash screen render logic
+    void initLoading();   // New loading screen init logic
+    void initSplash();    // New splash screen init logic
 
     sf::RenderWindow m_window;
     sf::View         m_view;
@@ -107,6 +114,7 @@ private:
     // Settings UI elements
     std::unique_ptr<sf::Text>    m_settingsTitle;
     std::unique_ptr<sf::Text>    m_musicToggleText;
+    std::unique_ptr<sf::Text>    m_sfxToggleText;
     std::unique_ptr<sf::Text>    m_difficultyToggleText;
     std::unique_ptr<sf::Text>    m_controlsListText;
     std::unique_ptr<sf::Text>    m_settingsBackButton;
@@ -182,6 +190,7 @@ private:
 
     std::vector<std::unique_ptr<Loot>> m_lootDrops;
     int m_gold = 0;
+    int m_wavesCleared = 0; // Fixed tracker for wave statistics
 
     void spawnProjectile(Character* shooter, Character* target, const std::string& type);
     void spawnExplosion(sf::Vector2f pos);
@@ -241,9 +250,20 @@ private:
     };
     std::vector<BackgroundDecoration> m_menuDecorations;
     
-    // Audio and Input
-    sf::Music                    m_menuMusic;
-    sf::Music                    m_battleMusic;
+    // Loading Screen
+    float m_loadingTimer = 0.0f;
+    const float m_maxLoadingTime = 3.5f;
+    std::unique_ptr<sf::Sprite> m_loadingBackground;
+    sf::RectangleShape m_progressBarOuter;
+    sf::RectangleShape m_progressBarInner;
+    std::unique_ptr<sf::Text> m_loadingText;
+    bool m_introSoundPlayed = false;
+
+    // Splash Screen
+    float m_splashTimer = 0.0f;
+    const float m_maxSplashTime = 1.5f;
+    std::unique_ptr<sf::Sprite> m_splashSprite;
+    
     // SFML 3.0 Cursors are handled via sf::Cursor
     // sf::Cursor               m_handCursor; // Note: sf::Cursor doesn't have a default constructor in 3.0
 };
