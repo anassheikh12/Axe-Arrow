@@ -1,0 +1,894 @@
+#include "GameEngine.h"
+#include "TextureManager.h"
+#include "Map.h"
+#include "Character.h"
+#include <iostream>
+#include <ctime>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <random>
+
+// ============================================================
+//  GameEngine  —  Main game loop implementation
+// ============================================================
+
+GameEngine::GameEngine()
+    : m_window(sf::VideoMode::getFullscreenModes()[0], "RPG Battle Game", sf::State::Fullscreen)
+    , m_view(sf::FloatRect({0.f, 0.f}, {static_cast<float>(m_window.getSize().x), static_cast<float>(m_window.getSize().y)}))
+    , m_currentState(GameState::MENU)
+    , m_nextState(GameState::MENU)
+    , m_isSolo(true)
+    , m_pickingTeammate(false)
+    , m_selectedMenuItem(0)
+    , m_transitionTimer(0.f)
+    , m_totalTime(0.f)
+    , m_isTransitioning(false)
+    , m_fadeAlpha(0.f)
+{
+    std::srand(static_cast<unsigned int>(std::time(nullptr)));
+    initWindow();
+    initWorld();
+    initMenu(); 
+    
+    m_fadeOverlay.setSize(sf::Vector2f(m_window.getSize()));
+    m_fadeOverlay.setFillColor(sf::Color(0, 0, 0, 0));
+    
+    if (m_menuMusic.openFromFile("audio/menu.ogg")) { m_menuMusic.setLooping(true); m_menuMusic.play(); }
+    m_battleMusic.openFromFile("audio/battle.ogg");
+    m_arrowTex = TextureManager::get("queen_arrow");
+    m_knifeTex = TextureManager::get("joker_dagger");
+    m_fireballTex = TextureManager::get("dragon_fireball");
+    m_explosionTex = TextureManager::get("explosion");
+    m_battleMusic.setLooping(true);
+}
+
+GameEngine::~GameEngine() {}
+
+void GameEngine::initWindow()
+{
+    m_window.setVerticalSyncEnabled(true);
+    m_view.setSize(sf::Vector2f(m_window.getSize()));
+    m_view.setCenter(sf::Vector2f(m_window.getSize()) / 2.f);
+    m_window.setView(m_view);
+
+    if (!m_font.openFromFile("fonts/medieval.ttf")) m_font.openFromFile("fonts/arial.ttf");
+    
+    m_gameOverText = std::make_unique<sf::Text>(m_font, "GAME OVER", 120);
+    m_gameOverText->setFillColor(sf::Color::Red);
+    m_gameOverText->setOutlineColor(sf::Color::Black);
+    m_gameOverText->setOutlineThickness(4.f);
+    
+    m_controlIndicator.setOutlineColor(sf::Color::Black);
+
+    m_victoryText = std::make_unique<sf::Text>(m_font, "VICTORY!", 120);
+    m_victoryText->setFillColor(sf::Color::Yellow);
+    m_victoryText->setOutlineColor(sf::Color::Black);
+    m_victoryText->setOutlineThickness(4.f);
+    
+    m_waveClearedText = std::make_unique<sf::Text>(m_font, "WAVE CLEARED", 80);
+    m_waveClearedText->setFillColor(sf::Color(255, 215, 0)); // Bright Gold
+    m_waveClearedText->setOutlineColor(sf::Color::Black);
+    m_waveClearedText->setOutlineThickness(3.f);
+
+    m_bossLabel = std::make_unique<sf::Text>(m_font, "", 24);
+    m_bossLabel->setFillColor(sf::Color::White);
+
+    m_bossBarBG.setFillColor(sf::Color(40, 40, 40));
+    m_bossBarBG.setSize({600.f, 30.f});
+    m_bossBarFill.setFillColor(sf::Color(200, 0, 0));
+
+    try {
+        TextureManager::get("barbarian_king");
+        TextureManager::get("archer_queen");
+        TextureManager::get("goblin");
+        TextureManager::get("joker");
+        TextureManager::get("dragon");
+        TextureManager::get("heading");
+        TextureManager::get("map_tileset");
+        
+        // Preload Attack frames
+        for(int i=0; i<4; ++i) TextureManager::get("barbarian_attack" + std::to_string(i));
+        for(int i=0; i<3; ++i) TextureManager::get("queen_attack" + std::to_string(i));
+        for(int i=0; i<2; ++i) TextureManager::get("goblin_attack" + std::to_string(i));
+        for(int i=0; i<3; ++i) TextureManager::get("joker_attack" + std::to_string(i));
+        for(int i=0; i<2; ++i) TextureManager::get("dragon_attack" + std::to_string(i));
+
+        // Preload Death frames
+        for(int i=0; i<2; ++i) TextureManager::get("barbarian_death" + std::to_string(i));
+        for(int i=0; i<3; ++i) TextureManager::get("queen_death" + std::to_string(i));
+        for(int i=0; i<3; ++i) TextureManager::get("goblin_death" + std::to_string(i));
+        for(int i=0; i<2; ++i) TextureManager::get("joker_death" + std::to_string(i));
+        for(int i=0; i<2; ++i) TextureManager::get("dragon_death" + std::to_string(i));
+
+        // Preload Hurt frames
+        TextureManager::get("barbarian_hurt");
+        TextureManager::get("queen_hurt");
+        TextureManager::get("goblin_hurt");
+        TextureManager::get("joker_hurt");
+        TextureManager::get("dragon_hurt");
+
+    } catch (...) {}
+}
+
+void GameEngine::startTransition(GameState nextState) { m_nextState = nextState; m_isTransitioning = true; m_transitionTimer = 0.4f; m_fadeAlpha = 0.f; }
+
+void GameEngine::initWorld()
+{
+    sf::Vector2f sz = sf::Vector2f(m_window.getSize());
+    m_map = std::make_unique<Map>(60, 40, sz.y / 2.f); 
+    
+    m_enemies.clear();
+    m_currentWave = 0;
+    m_isGameOver = false;
+    m_isVictory = false;
+    m_waveTransitionActive = false;
+    m_waveStarting = true;
+    m_waveTimer = 3.0f;
+}
+
+void GameEngine::initMenu()
+{
+    sf::Vector2f windowSize = sf::Vector2f(m_window.getSize());
+    float centerX = windowSize.x / 2.f;
+
+    m_menuLogo = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture("pics/heading.png"));
+    m_menuLogo->setScale({1.1f, 1.1f}); m_menuLogo->setOrigin({m_menuLogo->getLocalBounds().size.x / 2.f, m_menuLogo->getLocalBounds().size.y / 2.f});
+    m_menuLogo->setPosition({centerX, windowSize.y * 0.25f});
+
+    auto setupTextWithShadow = [&](std::unique_ptr<sf::Text>& text, std::unique_ptr<sf::Text>& shadow, const std::string& str, int size, sf::Vector2f pos, sf::Color color) {
+        shadow = std::make_unique<sf::Text>(m_font, str, size);
+        shadow->setFillColor(sf::Color(0, 0, 0, 200)); shadow->setOrigin({shadow->getLocalBounds().size.x / 2.f, shadow->getLocalBounds().size.y / 2.f});
+        shadow->setPosition(pos + sf::Vector2f(4.f, 4.f));
+        text = std::make_unique<sf::Text>(m_font, str, size);
+        text->setFillColor(color); text->setOrigin({text->getLocalBounds().size.x / 2.f, text->getLocalBounds().size.y / 2.f});
+        text->setPosition(pos);
+    };
+
+    setupTextWithShadow(m_startButton, m_startButtonShadow, "START ADVENTURE", 50, {centerX, windowSize.y * 0.55f}, sf::Color::White);
+    setupTextWithShadow(m_exitButton, m_exitShadow, "EXIT TO DESKTOP", 50, {centerX, windowSize.y * 0.7f}, sf::Color::White);
+
+    m_modeTitle = std::make_unique<sf::Text>(m_font, "SELECT GAME MODE", 80);
+    m_modeTitle->setFillColor(sf::Color::White); m_modeTitle->setOrigin({m_modeTitle->getLocalBounds().size.x / 2.f, m_modeTitle->getLocalBounds().size.y / 2.f});
+    m_modeTitle->setPosition({centerX, windowSize.y * 0.25f});
+
+    setupTextWithShadow(m_soloButton, m_soloShadow, "GO SOLO", 60, {centerX, windowSize.y * 0.5f}, sf::Color::White);
+    setupTextWithShadow(m_teamButton, m_teamShadow, "TEAM UP", 60, {centerX, windowSize.y * 0.65f}, sf::Color::White);
+
+    m_selectionTitle = std::make_unique<sf::Text>(m_font, "CHOOSE YOUR HERO", 90);
+    m_selectionTitle->setFillColor(sf::Color::White); m_selectionTitle->setOrigin({m_selectionTitle->getLocalBounds().size.x / 2.f, m_selectionTitle->getLocalBounds().size.y / 2.f});
+    m_selectionTitle->setPosition({centerX, windowSize.y * 0.2f});
+
+    setupTextWithShadow(m_bkButton, m_bkShadow, "BARBARIAN KING", 40, {centerX - 280.f, windowSize.y * 0.75f}, sf::Color::White);
+    setupTextWithShadow(m_aqButton, m_aqShadow, "ARCHER QUEEN", 40, {centerX + 280.f, windowSize.y * 0.75f}, sf::Color::White);
+
+    m_bkPreview = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture("pics/barbarian_king.png"));
+    m_bkPreview->setScale({1.7f, 1.7f}); m_bkPreview->setOrigin({m_bkPreview->getLocalBounds().size.x / 2.f, m_bkPreview->getLocalBounds().size.y / 2.f});
+    m_bkPreview->setPosition({centerX - 280.f, windowSize.y * 0.55f});
+
+    m_aqPreview = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture("pics/archer_queen.png"));
+    m_aqPreview->setScale({1.7f, 1.7f}); m_aqPreview->setOrigin({m_aqPreview->getLocalBounds().size.x / 2.f, m_aqPreview->getLocalBounds().size.y / 2.f});
+    m_aqPreview->setPosition({centerX + 280.f, windowSize.y * 0.55f});
+
+    sf::Vector2f btlCen(centerX, windowSize.y / 2.f);
+    auto addDeco = [&](const std::string& tex, sf::Vector2f pos, float sc, bool fly) {
+        auto s = std::make_unique<sf::Sprite>(TextureManager::getInstance().getTexture(tex));
+        s->setScale({sc, sc}); s->setOrigin({s->getLocalBounds().size.x / 2.f, s->getLocalBounds().size.y / 2.f});
+        s->setPosition(pos); s->setColor({255, 255, 255, 210}); 
+        m_menuDecorations.push_back({std::move(s), pos, fly, (float)(std::rand()%100)/10.f});
+    };
+    addDeco("pics/barbarian_king.png", btlCen + sf::Vector2f(-60, 0), 0.6f, false);
+    addDeco("pics/archer_queen.png", btlCen + sf::Vector2f(60, 0), 0.6f, false);
+    
+    // Joker attackers
+    addDeco("pics/joker_attack0.png", btlCen + sf::Vector2f(-180, 20), 1.0f, false);
+    addDeco("pics/joker_attack0.png", btlCen + sf::Vector2f(180, 20), 1.0f, false);
+    
+    // Explosions on the ground
+    addDeco("pics/explosion.png", btlCen + sf::Vector2f(0, 50), 0.6f, false);
+    addDeco("pics/explosion.png", btlCen + sf::Vector2f(-120, 40), 0.4f, false);
+    addDeco("pics/explosion.png", btlCen + sf::Vector2f(120, 40), 0.4f, false);
+
+    for(int i=0; i<8; ++i) { float a=i*0.785f; addDeco("pics/goblin.png", btlCen + sf::Vector2f(std::cos(a)*450, std::sin(a)*300), 0.5f, false); }
+    addDeco("pics/dragon_attack1.png", {centerX-350, windowSize.y*0.25f}, 1.1f, true);
+    addDeco("pics/dragon_attack1.png", {centerX+350, windowSize.y*0.25f}, 1.1f, true);
+
+    updateMenuStyles();
+}
+
+void GameEngine::updateCursor(bool hovering) { static std::optional<sf::Cursor> hand = sf::Cursor::createFromSystem(sf::Cursor::Type::Hand), arrow = sf::Cursor::createFromSystem(sf::Cursor::Type::Arrow); if (hand && arrow) m_window.setMouseCursor(hovering ? *hand : *arrow); }
+
+void GameEngine::handleMenuInput(const sf::Event& event)
+{
+    if (m_isTransitioning) return;
+    bool hovering = false;
+    if (const auto* k = event.getIf<sf::Event::KeyPressed>()) { if(k->code==sf::Keyboard::Key::W||k->code==sf::Keyboard::Key::Up)m_selectedMenuItem=0; else if(k->code==sf::Keyboard::Key::S||k->code==sf::Keyboard::Key::Down)m_selectedMenuItem=1; else if(k->code==sf::Keyboard::Key::Enter||k->code==sf::Keyboard::Key::Space){if(m_selectedMenuItem==0)startTransition(GameState::MODE_SELECTION);else m_window.close();} else if(k->code==sf::Keyboard::Key::Escape)m_window.close(); updateMenuStyles(); }
+    if (const auto* m = event.getIf<sf::Event::MouseMoved>()) { sf::Vector2f p = m_window.mapPixelToCoords(m->position); if(m_startButton->getGlobalBounds().contains(p)){m_selectedMenuItem=0;hovering=true;}else if(m_exitButton->getGlobalBounds().contains(p)){m_selectedMenuItem=1;hovering=true;} updateMenuStyles(); updateCursor(hovering); }
+    if (const auto* c = event.getIf<sf::Event::MouseButtonPressed>()) { if(c->button==sf::Mouse::Button::Left){ sf::Vector2f p = m_window.mapPixelToCoords(c->position); if(m_startButton->getGlobalBounds().contains(p))startTransition(GameState::MODE_SELECTION); else if(m_exitButton->getGlobalBounds().contains(p))m_window.close(); } }
+}
+
+void GameEngine::handleModeSelectionInput(const sf::Event& event)
+{
+    if (m_isTransitioning) return;
+    bool hovering = false;
+    if (const auto* k = event.getIf<sf::Event::KeyPressed>()) { if(k->code==sf::Keyboard::Key::W||k->code==sf::Keyboard::Key::Up)m_selectedMenuItem=0; else if(k->code==sf::Keyboard::Key::S||k->code==sf::Keyboard::Key::Down)m_selectedMenuItem=1; else if(k->code==sf::Keyboard::Key::Enter||k->code==sf::Keyboard::Key::Space){m_isSolo=(m_selectedMenuItem==0);startTransition(GameState::HERO_SELECTION);} else if(k->code==sf::Keyboard::Key::Escape)startTransition(GameState::MENU); updateModeStyles(); }
+    if (const auto* m = event.getIf<sf::Event::MouseMoved>()) { sf::Vector2f p = m_window.mapPixelToCoords(m->position); if(m_soloButton->getGlobalBounds().contains(p)){m_selectedMenuItem=0;hovering=true;}else if(m_teamButton->getGlobalBounds().contains(p)){m_selectedMenuItem=1;hovering=true;} updateModeStyles(); updateCursor(hovering); }
+    if (const auto* c = event.getIf<sf::Event::MouseButtonPressed>()) { if(c->button==sf::Mouse::Button::Left){ sf::Vector2f p = m_window.mapPixelToCoords(c->position); if(m_soloButton->getGlobalBounds().contains(p)){m_isSolo=true;startTransition(GameState::HERO_SELECTION);} else if(m_teamButton->getGlobalBounds().contains(p)){m_isSolo=false;startTransition(GameState::HERO_SELECTION);} } }
+}
+
+void GameEngine::handleHeroSelectionInput(const sf::Event& event)
+{
+    if (m_isTransitioning) return;
+    bool hovering = false;
+    if (const auto* k = event.getIf<sf::Event::KeyPressed>()) { if(k->code==sf::Keyboard::Key::A||k->code==sf::Keyboard::Key::Left)m_selectedMenuItem=0; else if(k->code==sf::Keyboard::Key::D||k->code==sf::Keyboard::Key::Right)m_selectedMenuItem=1; else if(k->code==sf::Keyboard::Key::Enter||k->code==sf::Keyboard::Key::Space)selectHero(); else if(k->code==sf::Keyboard::Key::Escape)startTransition(GameState::MODE_SELECTION); updateSelectionStyles(); }
+    if (const auto* m = event.getIf<sf::Event::MouseMoved>()) { sf::Vector2f p = m_window.mapPixelToCoords(m->position); if(m_bkButton->getGlobalBounds().contains(p)||m_bkPreview->getGlobalBounds().contains(p)){m_selectedMenuItem=0;hovering=true;}else if(m_aqButton->getGlobalBounds().contains(p)||m_aqPreview->getGlobalBounds().contains(p)){m_selectedMenuItem=1;hovering=true;} updateSelectionStyles(); updateCursor(hovering); }
+    if (const auto* c = event.getIf<sf::Event::MouseButtonPressed>()) { if(c->button==sf::Mouse::Button::Left){ sf::Vector2f p = m_window.mapPixelToCoords(c->position); if(m_bkButton->getGlobalBounds().contains(p)||m_bkPreview->getGlobalBounds().contains(p)){m_selectedMenuItem=0;selectHero();} else if(m_aqButton->getGlobalBounds().contains(p)||m_aqPreview->getGlobalBounds().contains(p)){m_selectedMenuItem=1;selectHero();} } }
+}
+
+void GameEngine::selectHero() { 
+    sf::Vector2f sz = sf::Vector2f(m_window.getSize()); 
+    if (!m_pickingTeammate) { 
+        if(m_selectedMenuItem==0)m_hero=std::make_unique<BarbarianKing>(sz.x*0.2f, sz.y*0.5f); 
+        else m_hero=std::make_unique<ArcherQueen>(sz.x*0.2f, sz.y*0.5f); 
+        if(m_isSolo){
+            m_ally.reset();
+            startTransition(GameState::GAMEPLAY);
+            startNextWave(); // Start wave 1
+        }else{
+            m_pickingTeammate=true;
+            startTransition(GameState::HERO_SELECTION);
+        } 
+    } else { 
+        if(m_selectedMenuItem==0) {
+            m_ally=std::make_unique<BarbarianKing>(sz.x*0.1f, sz.y*0.5f); 
+            m_ally->setAttackCooldown(1.5f); // AI Nerf
+        } else {
+            m_ally=std::make_unique<ArcherQueen>(sz.x*0.1f, sz.y*0.5f); 
+            m_ally->setAttackCooldown(2.0f); // AI Nerf
+        }
+        startTransition(GameState::GAMEPLAY);
+        startNextWave(); // Start wave 1
+    } 
+}
+
+void GameEngine::updateSelectionStyles() { if (m_selectedMenuItem == 0) { m_bkButton->setFillColor({255, 215, 0}); m_aqButton->setFillColor(sf::Color::White); } else { m_bkButton->setFillColor(sf::Color::White); m_aqButton->setFillColor({255, 215, 0}); } }
+void GameEngine::updateModeStyles() { if (m_selectedMenuItem == 0) { m_soloButton->setFillColor({255, 215, 0}); m_teamButton->setFillColor(sf::Color::White); } else { m_soloButton->setFillColor(sf::Color::White); m_teamButton->setFillColor({255, 215, 0}); } }
+void GameEngine::updateMenuStyles() { if (m_selectedMenuItem == 0) { m_startButton->setFillColor({255, 215, 0}); m_exitButton->setFillColor(sf::Color::White); } else { m_startButton->setFillColor(sf::Color::White); m_exitButton->setFillColor({255, 215, 0}); } }
+
+void GameEngine::run() { sf::Clock clk; while (m_window.isOpen()) { sf::Time dt = clk.restart(); processInput(); update(dt.asSeconds()); render(); } }
+
+void GameEngine::processInput()
+{
+    while (const std::optional event = m_window.pollEvent())
+    {
+        if (event->is<sf::Event::Closed>()) m_window.close();
+        if (m_currentState == GameState::MENU) handleMenuInput(*event);
+        else if (m_currentState == GameState::MODE_SELECTION) handleModeSelectionInput(*event);
+        else if (m_currentState == GameState::HERO_SELECTION) handleHeroSelectionInput(*event);
+        else if (m_currentState == GameState::GAMEPLAY)
+        {
+            if (const auto* k = event->getIf<sf::Event::KeyPressed>())
+            {
+                if (k->code == sf::Keyboard::Key::Escape) startTransition(GameState::MENU);
+                // Manual Player Attack: Space
+                if (k->code == sf::Keyboard::Key::Space) { 
+                    if (m_hero && m_hero->canAttack()) {
+                        // Attack the closest enemy
+                        Enemy* closest = nullptr;
+                        float minDist = 999999.f;
+                        for (auto& e : m_enemies) {
+                            if (e->isAlive()) {
+                                float d = std::sqrt(std::pow(e->getPosition().x - m_hero->getPosition().x, 2) + std::pow(e->getPosition().y - m_hero->getPosition().y, 2));
+                                if (d < minDist) { minDist = d; closest = e.get(); }
+                            }
+                        }
+                        if (closest) m_hero->attack(*closest); 
+                    }
+                }
+            }
+        }
+    }
+}
+
+void GameEngine::update(float deltaTime)
+{
+    m_totalTime += deltaTime;
+    if (m_isTransitioning)
+    {
+        m_transitionTimer -= deltaTime; m_fadeAlpha += (255.f / 0.4f) * deltaTime;
+        if (m_fadeAlpha > 255.f) m_fadeAlpha = 255.f; m_fadeOverlay.setFillColor(sf::Color(0, 0, 0, (uint8_t)m_fadeAlpha));
+        if (m_transitionTimer <= 0.f) { m_isTransitioning = false; m_fadeAlpha = 0.f; m_fadeOverlay.setFillColor(sf::Color(0, 0, 0, 0)); if (m_nextState == GameState::MENU) { m_battleMusic.stop(); m_menuMusic.play(); m_pickingTeammate = false; m_selectionTitle->setString("CHOOSE YOUR HERO"); resetGameState(); } m_currentState = m_nextState; m_selectedMenuItem = 0; if (m_currentState == GameState::MENU) updateMenuStyles(); else if (m_currentState == GameState::MODE_SELECTION) updateModeStyles(); else if (m_currentState == GameState::HERO_SELECTION) { updateSelectionStyles(); m_selectionTitle->setString(m_pickingTeammate ? "CHOOSE YOUR TEAMMATE" : "CHOOSE YOUR HERO"); m_selectionTitle->setOrigin({m_selectionTitle->getLocalBounds().size.x / 2.f, m_selectionTitle->getLocalBounds().size.y / 2.f}); } }
+        return; 
+    }
+
+    if (m_currentState == GameState::MENU) {
+        for (auto& deco : m_menuDecorations) {
+            if (deco.isFlying) {
+                float y = deco.basePos.y + std::sin(m_totalTime * 1.5f + deco.hoverOffset) * 40.f;
+                deco.sprite->setPosition({deco.basePos.x, y});
+            }
+        }
+    }
+    if (m_currentState == GameState::GAMEPLAY)
+    {
+        updateWaveLogic(deltaTime);
+
+        float d = 250.f * deltaTime;
+        bool moved = false;
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::W) || sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Up)) { m_hero->move(0, -1, d); moved = true; }
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::S) || sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Down)) { m_hero->move(0, 1, d); moved = true; }
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::A) || sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Left)) { m_hero->move(-1, 0, d); moved = true; }
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::D) || sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Right)) { m_hero->move(1, 0, d); moved = true; }
+
+        if (m_hero->getState() != State::ATTACK && m_hero->getState() != State::HURT && m_hero->getState() != State::DEATH) {
+            if (moved) m_hero->setState(State::MOVING);
+            else m_hero->setState(State::IDLE);
+        }
+
+        m_hero->update(deltaTime);
+        if (m_ally) m_ally->update(deltaTime);
+
+        // --- Separation Logic (Anti-Stacking) ---
+        std::vector<Character*> allChars;
+        if (m_hero) allChars.push_back(m_hero.get());
+        if (m_ally) allChars.push_back(m_ally.get());
+        for (auto& e : m_enemies) if (e->isAlive()) allChars.push_back(e.get());
+
+        // --- Dynamic Boundary Clamping ---
+        sf::Vector2u winSize = m_window.getSize();
+        for (auto* c : allChars) {
+            sf::Vector2f pos = c->getPosition();
+            float dynamicTop = 100.f + (c->getSizeScale() * 50.f);
+            pos.x = std::clamp(pos.x, 50.f, static_cast<float>(winSize.x) - 50.f);
+            pos.y = std::clamp(pos.y, dynamicTop, static_cast<float>(winSize.y) - 50.f);
+            c->setPosition(pos.x, pos.y);
+        }
+
+        for (size_t i = 0; i < allChars.size(); ++i) {
+            for (size_t j = i + 1; j < allChars.size(); ++j) {
+                sf::Vector2f posA = allChars[i]->getPosition();
+                sf::Vector2f posB = allChars[j]->getPosition();
+                sf::Vector2f delta = posB - posA;
+                float distance = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+                float combinedScale = (allChars[i]->getSizeScale() + allChars[j]->getSizeScale()) / 2.f;
+                float minDistance = 50.0f * combinedScale; 
+
+                if (distance < minDistance) {
+                    if (distance == 0.001f) continue; 
+                    float actualDist = std::max(distance, 0.1f);
+                    sf::Vector2f pushDir = delta / actualDist;
+                    float overlap = minDistance - actualDist;
+                    
+                    sf::Vector2f posA_new = posA - pushDir * (overlap * 0.5f);
+                    sf::Vector2f posB_new = posB + pushDir * (overlap * 0.5f);
+                    
+                    allChars[i]->setPosition(posA_new.x, posA_new.y);
+                    allChars[j]->setPosition(posB_new.x, posB_new.y);
+                }
+            }
+        }
+
+        // Game Over Check
+        if (m_hero->getState() == State::DEATH && !m_hero->isVisible() && !m_isGameOver) {
+            m_isGameOver = true;
+            m_gameOverTimer = 3.0f;
+            sf::Vector2f winSize = (sf::Vector2f)m_window.getSize();
+            m_gameOverText->setOrigin({m_gameOverText->getLocalBounds().size.x / 2.f, m_gameOverText->getLocalBounds().size.y / 2.f});
+            m_gameOverText->setPosition({winSize.x / 2.f, winSize.y / 2.f});
+        }
+
+        if (m_isGameOver) {
+            m_gameOverTimer -= deltaTime;
+            if (m_gameOverTimer <= 0.f) { m_isGameOver = false; startTransition(GameState::MENU); }
+        }
+
+        if (m_isVictory) {
+            m_waveTimer -= deltaTime;
+            if (m_waveTimer <= 0.f) { m_isVictory = false; startTransition(GameState::MENU); }
+            sf::Vector2f winSize = (sf::Vector2f)m_window.getSize();
+            m_victoryText->setOrigin({m_victoryText->getLocalBounds().size.x / 2.f, m_victoryText->getLocalBounds().size.y / 2.f});
+            m_victoryText->setPosition({winSize.x / 2.f, winSize.y / 2.f});
+        }
+
+        // Enemy Update Loop
+        for (auto it = m_enemies.begin(); it != m_enemies.end(); ) {
+            auto& enemy = *it;
+            enemy->update(deltaTime);
+            if (enemy->isAlive()) {
+                enemy->updateAI(m_hero.get(), m_ally.get(), deltaTime, 64.f);
+                
+                // Enemy Ranged Logic
+                if (enemy->getState() == State::ATTACK && !enemy->hasSpawnedProjectile()) {
+                    Character* target = enemy->getCurrentTarget();
+                    if (!target || !target->isAlive()) target = m_hero.get();
+
+                    if (enemy->getName() == "Joker") {
+                        spawnProjectile(enemy.get(), target, "Knife");
+                        enemy->setHasSpawnedProjectile(true);
+                    } else if (enemy->getName() == "Dragon") {
+                        spawnProjectile(enemy.get(), target, "Fireball");
+                        enemy->setHasSpawnedProjectile(true);
+                    } else {
+                        enemy->setHasSpawnedProjectile(true); // Melee (handled in attack())
+                    }
+                }
+
+                // Dragon Floating Effect
+                if (enemy->getName() == "Dragon") {
+                    float hoverOffset = std::sin(m_totalTime * 3.5f) * 25.0f; // More pronounced bob
+                    enemy->getSprite().setPosition({enemy->getPosition().x, enemy->getPosition().y - 50.f + hoverOffset}); 
+                }
+                ++it;
+            } else if (!enemy->isVisible()) {
+                // --- LOOT DROP ON DEATH ---
+                spawnLoot(enemy->getName(), enemy->getPosition(), enemy->isBoss());
+                it = m_enemies.erase(it); // Cleanup dead enemies
+            } else {
+                ++it;
+            }
+        }
+
+        // --- Loot Update & Collection ---
+        for (auto it = m_lootDrops.begin(); it != m_lootDrops.end(); ) {
+            (*it)->update(deltaTime);
+            if ((*it)->isExpired()) {
+                it = m_lootDrops.erase(it);
+                continue;
+            }
+            // Check hero collision
+            bool collected = false;
+            if (m_hero && m_hero->isAlive()) {
+                sf::Vector2f hPos = m_hero->getPosition();
+                sf::Vector2f lPos = (*it)->getGlobalBounds().position;
+                sf::Vector2f lSize = (*it)->getGlobalBounds().size;
+                sf::Vector2f lCenter = { lPos.x + lSize.x / 2.f, lPos.y + lSize.y / 2.f };
+                float dx = hPos.x - lCenter.x;
+                float dy = (hPos.y - 40.f) - lCenter.y;
+                float dist = std::sqrt(dx*dx + dy*dy);
+                if (dist < 60.f) {
+                    collectLoot((*it)->getType());
+                    collected = true;
+                }
+            }
+            if (collected) it = m_lootDrops.erase(it);
+            else ++it;
+        }
+
+        // Hero Projectile Trigger
+        if (m_hero && m_hero->getState() == State::ATTACK && !m_hero->hasSpawnedProjectile()) {
+             if (m_hero->getName() == "Archer Queen" && m_hero->getCurrentFrame() >= 1) {
+                 Enemy* closest = nullptr;
+                 float minDist = 999999.f;
+                 for (auto& e : m_enemies) {
+                    if (e->isAlive()) {
+                        float dist = std::sqrt(std::pow(e->getPosition().x - m_hero->getPosition().x, 2) + std::pow(e->getPosition().y - m_hero->getPosition().y, 2));
+                        if (dist < minDist) { minDist = dist; closest = e.get(); }
+                    }
+                 }
+                 if (closest) spawnProjectile(m_hero.get(), closest, "Arrow");
+                 m_hero->setHasSpawnedProjectile(true);
+             }
+        }
+
+        // Ally AI & Projectile Trigger
+        if (m_ally) {
+            m_ally->update(deltaTime);
+            if (m_ally->isAlive()) {
+                // Find closest enemy for ally
+                Enemy* closest = nullptr;
+                float minDist = 999999.f;
+                for (auto& e : m_enemies) {
+                    if (e->isAlive()) {
+                        float dist = std::sqrt(std::pow(e->getPosition().x - m_ally->getPosition().x, 2) + std::pow(e->getPosition().y - m_ally->getPosition().y, 2));
+                        if (dist < minDist) { minDist = dist; closest = e.get(); }
+                    }
+                }
+                if (closest) {
+                    m_ally->updateAI(m_hero->getPosition(), closest, deltaTime, 64.f);
+                    if (m_ally->getState() == State::ATTACK && !m_ally->hasSpawnedProjectile()) {
+                        if (m_ally->getName() == "Archer Queen" && m_ally->getCurrentFrame() >= 1) {
+                            spawnProjectile(m_ally.get(), closest, "Arrow");
+                            m_ally->setHasSpawnedProjectile(true);
+                        } else if (m_ally->getName() != "Archer Queen") {
+                            m_ally->setHasSpawnedProjectile(true);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Projectile Updates & Circular Collision
+        for (auto& p : m_projectiles) {
+            p->update(deltaTime);
+            sf::Vector2f pPos = p->getPosition();
+            float radius = 20.f; // Collision radius
+
+            if (p->isEnemy()) {
+                std::vector<Character*> targets = { m_hero.get() };
+                if (m_ally) targets.push_back(m_ally.get());
+
+                for (auto* t : targets) {
+                    if (t->isVisible() && t->isAlive()) {
+                        sf::Vector2f tPos = t->getPosition() - sf::Vector2f(0, 55.f); 
+                        float dx = pPos.x - tPos.x;
+                        float dy = pPos.y - tPos.y;
+                        if (std::sqrt(dx*dx + dy*dy) < radius + 60.f) { // Max hit radius
+                            t->takeDamage(p->getDamage());
+                            t->setState(State::HURT);
+                            
+                            // Fireball explosion trigger
+                            if (dynamic_cast<Fireball*>(p.get())) spawnExplosion(pPos);
+                            
+                            p->expire();
+                            break;
+                        }
+                    }
+                }
+            } else {
+                for (auto& e : m_enemies) {
+                    if (e->isVisible() && e->isAlive()) {
+                        sf::Vector2f tPos = e->getPosition() - sf::Vector2f(0, 55.f);
+                        float dx = pPos.x - tPos.x;
+                        float dy = pPos.y - tPos.y;
+                        if (std::sqrt(dx*dx + dy*dy) < radius + 45.f) {
+                            e->takeDamage(p->getDamage());
+                            e->setState(State::HURT);
+                            p->expire();
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Expire fireballs that reach end of life with explosion
+            if (p->isExpired() && dynamic_cast<Fireball*>(p.get())) spawnExplosion(pPos);
+        }
+        m_projectiles.erase(std::remove_if(m_projectiles.begin(), m_projectiles.end(), [](const auto& p){ return p->isExpired(); }), m_projectiles.end());
+
+        // Update Explosions
+        for (auto it = m_explosions.begin(); it != m_explosions.end(); ) {
+            it->timer -= deltaTime;
+            if (!it->dealtDamage) {
+                // AoE Splash Damage
+                sf::Vector2f exPos = it->sprite.getPosition();
+                std::vector<Character*> friends = { m_hero.get() };
+                if (m_ally) friends.push_back(m_ally.get());
+                for (auto* f : friends) {
+                    if (f->isAlive()) {
+                        float d = std::sqrt(std::pow(f->getPosition().x - exPos.x, 2) + std::pow(f->getPosition().y - exPos.y, 2));
+                        if (d < 25.f) f->takeDamage(3.f); // Very tight splash, low damage
+                    }
+                }
+                it->dealtDamage = true;
+            }
+            if (it->timer <= 0.f) it = m_explosions.erase(it);
+            else ++it;
+        }
+
+        // Indicator Positioning
+        float hoverY = std::sin(m_totalTime * 6.f) * 8.f;
+        m_controlIndicator.setPosition(m_hero->getPosition() - sf::Vector2f(0.f, 100.f + hoverY));
+    }
+}
+
+void GameEngine::spawnLoot(const std::string& enemyName, sf::Vector2f pos, bool isBoss)
+{
+    static std::mt19937 rng(std::random_device{}());
+    static std::uniform_int_distribution<int> d100(1, 100);
+    auto& tm = TextureManager::getInstance();
+
+    auto trySpawn = [&](LootType type, const std::string& texPath) {
+        m_lootDrops.push_back(std::make_unique<Loot>(type, pos.x, pos.y, tm.getTexture(texPath)));
+    };
+
+    if (isBoss || enemyName == "Dragon") {
+        // 100% COIN_BOX
+        trySpawn(LootType::COIN_BOX, "pics/coin_box.png");
+        // 40% HEAL_POTION
+        if (d100(rng) <= 40) trySpawn(LootType::HEAL_POTION, "pics/heal_potion.png");
+        // 30% STRENGTH_POTION
+        if (d100(rng) <= 30) trySpawn(LootType::STRENGTH_POTION, "pics/strength_potion.png");
+    } else if (enemyName == "Joker") {
+        // 50% COIN_BAG (using coin_box texture as fallback)
+        if (d100(rng) <= 50) trySpawn(LootType::COIN_BAG, "pics/coin_box.png");
+        // 15% HEAL_POTION
+        if (d100(rng) <= 15) trySpawn(LootType::HEAL_POTION, "pics/heal_potion.png");
+        // 10% SPEED_POTION
+        if (d100(rng) <= 10) trySpawn(LootType::SPEED_POTION, "pics/speed_potion.png");
+    } else { // Goblin
+        // 60% COIN_SINGLE
+        if (d100(rng) <= 60) trySpawn(LootType::COIN_SINGLE, "pics/coin_single.png");
+        // 10% HEAL_POTION
+        if (d100(rng) <= 10) trySpawn(LootType::HEAL_POTION, "pics/heal_potion.png");
+    }
+}
+
+void GameEngine::collectLoot(LootType type)
+{
+    Hero* hero = dynamic_cast<Hero*>(m_hero.get());
+    if (!hero) return;
+
+    switch (type) {
+        case LootType::COIN_SINGLE: m_gold += 10; break;
+        case LootType::COIN_BAG:    m_gold += 50; break;
+        case LootType::COIN_BOX:    m_gold += 150; break;
+        case LootType::HEAL_POTION:
+            hero->heal(50.f);
+            break;
+        case LootType::SPEED_POTION:
+            hero->applySpeedBuff(8.0f);
+            break;
+        case LootType::STRENGTH_POTION:
+            hero->applyStrengthBuff(8.0f);
+            break;
+    }
+}
+
+void GameEngine::resetGameState()
+{
+    m_currentWave = 0;
+    m_enemies.clear();
+    m_projectiles.clear();
+    m_explosions.clear();
+    m_lootDrops.clear();
+    m_gold = 0;
+    m_hero.reset();
+    m_ally.reset();
+    m_isGameOver = false;
+    m_isVictory = false;
+    m_waveTransitionActive = false;
+    m_waveStarting = false;
+    m_enemiesSpawned = 0;
+}
+void GameEngine::spawnEnemy(const std::string& type, float x, float y, float sizeScale, float hpScale, bool isBoss)
+{
+    std::unique_ptr<Enemy> e;
+    if (type == "Goblin") e = std::make_unique<Goblin>(x, y);
+    else if (type == "Joker") e = std::make_unique<Joker>(x, y);
+    else if (type == "Dragon") e = std::make_unique<Dragon>(x, y);
+
+    if (e) {
+        if (sizeScale > 0.f) e->setSizeScale(sizeScale);
+        e->setMaxHealth(e->getMaxHealth() * hpScale);
+        e->setBoss(isBoss);
+        m_enemies.push_back(std::move(e));
+    }
+}
+
+void GameEngine::startNextWave()
+{
+    m_currentWave++;
+    m_waveTransitionActive = false;
+    m_waveStarting = false;
+    m_enemiesSpawned = 0;
+    m_spawnTimer = 0.f;
+
+    if (m_currentWave == 1) m_waveQuota = 6;
+    else if (m_currentWave == 2) m_waveQuota = 4;
+    else if (m_currentWave == 3) m_waveQuota = 2;
+    else if (m_currentWave == 4) m_waveQuota = 5;
+}
+
+void GameEngine::updateWaveLogic(float deltaTime)
+{
+    // Wave start/transition text display
+    if (m_waveStarting || m_waveTransitionActive) {
+        if (m_waveStarting) m_waveClearedText->setString("PREPARE FOR WAVE " + std::to_string(m_currentWave + 1));
+        else m_waveClearedText->setString("WAVE " + std::to_string(m_currentWave) + " CLEARED");
+        
+        m_waveTimer -= deltaTime;
+        if (m_waveTimer <= 0.f) {
+            if (m_waveStarting) startNextWave();
+            else if (m_waveTransitionActive) startNextWave();
+        }
+        return;
+    }
+
+    // Spawn pacing
+    if (m_enemiesSpawned < m_waveQuota) {
+        m_spawnTimer -= deltaTime;
+        if (m_spawnTimer <= 0.f) {
+            sf::Vector2f winSize = (sf::Vector2f)m_window.getSize();
+            float spawnX = winSize.x * 0.85f;
+            float spawnY = winSize.y * 0.5f;
+            
+            if (m_currentWave == 1) {
+                if (m_enemiesSpawned < 4) spawnEnemy("Goblin", spawnX, spawnY - 150 + m_enemiesSpawned*100);
+                else spawnEnemy("Joker", spawnX + 100, spawnY - 50 + (m_enemiesSpawned-4)*100);
+            }
+            else if (m_currentWave == 2) {
+                if (m_enemiesSpawned == 0) spawnEnemy("Dragon", spawnX, spawnY, 3.5f, 1.5f, true); // Larger mini-boss
+                else spawnEnemy("Goblin", spawnX + 100, spawnY - 100 + (m_enemiesSpawned-1)*100);
+            }
+            else if (m_currentWave == 3) {
+                if (m_enemiesSpawned == 0) spawnEnemy("Goblin", spawnX, spawnY - 100, 1.5f, 2.5f, true);
+                else spawnEnemy("Joker", spawnX, spawnY + 100, 1.5f, 2.5f, true);
+            }
+            else if (m_currentWave == 4) {
+                if (m_enemiesSpawned == 0) spawnEnemy("Dragon", spawnX, spawnY, 4.5f, 4.0f, true); // Huge final boss
+                else if (m_enemiesSpawned < 3) spawnEnemy("Goblin", spawnX + 150, spawnY - 100 + (m_enemiesSpawned-1)*200);
+                else spawnEnemy("Joker", spawnX - 250, spawnY - 50 + (m_enemiesSpawned-3)*100);
+            }
+            
+            m_enemiesSpawned++;
+            m_spawnTimer = 1.8f; // Delay between spawns
+        }
+    }
+
+    // Check for wave clear
+    if (m_enemies.empty() && m_enemiesSpawned >= m_waveQuota && !m_isVictory) {
+        if (m_currentWave == 4) {
+            m_isVictory = true;
+            m_waveTimer = 5.0f;
+            return;
+        }
+        m_waveTransitionActive = true;
+        m_waveTimer = 3.0f;
+    }
+}
+
+void GameEngine::drawHUD()
+{
+    if (m_currentState != GameState::GAMEPLAY) return;
+
+    // Filter bosses
+    std::vector<Enemy*> bosses;
+    for (auto& e : m_enemies) {
+        if (e->isBoss() && e->isAlive()) bosses.push_back(e.get());
+    }
+
+    if (bosses.empty()) return;
+
+    sf::View currentView = m_window.getView();
+    m_window.setView(m_window.getDefaultView()); // HUD View
+
+    if (bosses.size() == 1) {
+        drawBossHPBar(m_window, *bosses[0], 40.f);
+    } else {
+        // Two boss bars side-by-side or stacked
+        float width = 290.f;
+        m_bossBarBG.setSize({width, 20.f});
+        
+        // Boss 1
+        m_bossLabel->setString(bosses[0]->getName() + " BOSS");
+        sf::FloatRect bounds1 = m_bossLabel->getLocalBounds();
+        m_bossLabel->setOrigin({bounds1.position.x + bounds1.size.x / 2.f, 0.f});
+        m_bossLabel->setPosition({m_window.getSize().x / 2.f - 155.f, 20.f});
+        m_window.draw(*m_bossLabel);
+
+        m_bossBarBG.setPosition({m_window.getSize().x / 2.f - 155.f - width/2.f, 50.f});
+        m_window.draw(m_bossBarBG);
+        float hpRatio = bosses[0]->getHealth() / bosses[0]->getMaxHealth();
+        m_bossBarFill.setSize({width * hpRatio, 20.f});
+        m_bossBarFill.setPosition(m_bossBarBG.getPosition());
+        m_window.draw(m_bossBarFill);
+
+        // Boss 2
+        m_bossLabel->setString(bosses[1]->getName() + " BOSS");
+        sf::FloatRect bounds2 = m_bossLabel->getLocalBounds();
+        m_bossLabel->setOrigin({bounds2.position.x + bounds2.size.x / 2.f, 0.f});
+        m_bossLabel->setPosition({m_window.getSize().x / 2.f + 155.f, 20.f});
+        m_window.draw(*m_bossLabel);
+
+        m_bossBarBG.setPosition({m_window.getSize().x / 2.f + 155.f - width/2.f, 50.f});
+        m_window.draw(m_bossBarBG);
+        hpRatio = bosses[1]->getHealth() / bosses[1]->getMaxHealth();
+        m_bossBarFill.setSize({width * hpRatio, 20.f});
+        m_bossBarFill.setPosition(m_bossBarBG.getPosition());
+        m_window.draw(m_bossBarFill);
+    }
+
+    m_window.setView(currentView);
+}
+
+void GameEngine::drawBossHPBar(sf::RenderWindow& window, const Enemy& boss, float topOffset)
+{
+    float barWidth = 600.f;
+    float barHeight = 30.f;
+
+    m_bossLabel->setString(boss.getName() + " BOSS");
+    if (boss.getName() == "Dragon" && m_currentWave == 4) m_bossLabel->setString("GREAT ELDER DRAGON");
+    
+    sf::FloatRect bounds = m_bossLabel->getLocalBounds();
+    m_bossLabel->setOrigin({bounds.position.x + bounds.size.x / 2.f, 0.f});
+    m_bossLabel->setPosition({window.getSize().x / 2.f, topOffset});
+    window.draw(*m_bossLabel);
+
+    m_bossBarBG.setSize({barWidth, barHeight});
+    m_bossBarBG.setOrigin({barWidth / 2.f, 0.f});
+    m_bossBarBG.setPosition({window.getSize().x / 2.f, topOffset + 35.f});
+    window.draw(m_bossBarBG);
+
+    float hpRatio = boss.getHealth() / boss.getMaxHealth();
+    m_bossBarFill.setSize({barWidth * hpRatio, barHeight});
+    m_bossBarFill.setOrigin({barWidth / 2.f, 0.f});
+    m_bossBarFill.setPosition({window.getSize().x / 2.f, topOffset + 35.f});
+    window.draw(m_bossBarFill);
+}
+
+void GameEngine::spawnProjectile(Character* shooter, Character* target, const std::string& type)
+{
+    // Since character origin is now at feet, spawn from torso height (approx -64px)
+    sf::Vector2f start = shooter->getPosition() - sf::Vector2f(0, 64.f);
+    sf::Vector2f dest = target->getPosition() - sf::Vector2f(0, 64.f);
+    sf::Vector2f dir = dest - start;
+    float length = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+    if (length == 0) return;
+    dir /= length;
+
+    float speed = 400.f;
+    if (type == "Knife") speed = 350.f;
+    else if (type == "Fireball") speed = 450.f;
+
+    float damage = shooter->getAttack();
+    if (type == "Arrow") m_projectiles.push_back(std::make_unique<Arrow>(m_arrowTex, start, dir * speed, damage, false));
+    else if (type == "Knife") m_projectiles.push_back(std::make_unique<Knife>(m_knifeTex, start, dir * speed, damage, true));
+    else if (type == "Fireball") m_projectiles.push_back(std::make_unique<Fireball>(m_fireballTex, start, dir * speed, damage, true));
+}
+
+void GameEngine::spawnExplosion(sf::Vector2f pos)
+{
+    m_explosions.emplace_back(m_explosionTex);
+    auto& ex = m_explosions.back();
+    ex.sprite.setOrigin({ex.sprite.getLocalBounds().size.x / 2.f, ex.sprite.getLocalBounds().size.y / 2.f});
+    ex.sprite.setPosition(pos);
+    ex.sprite.setScale({1.2f, 1.2f});
+}
+
+void GameEngine::render()
+{
+    m_window.clear({50, 50, 80}); m_window.setView(m_view); if (m_map) m_map->draw(m_window);
+    if (m_currentState == GameState::MENU)
+    {
+        for (const auto& deco : m_menuDecorations) m_window.draw(*deco.sprite);
+        if (m_startButtonShadow) m_window.draw(*m_startButtonShadow); if (m_exitShadow) m_window.draw(*m_exitShadow);
+        if (m_menuLogo) m_window.draw(*m_menuLogo); if (m_startButton) m_window.draw(*m_startButton); if (m_exitButton) m_window.draw(*m_exitButton);
+    }
+    else if (m_currentState == GameState::MODE_SELECTION)
+    {
+        if (m_soloShadow) m_window.draw(*m_soloShadow); if (m_teamShadow) m_window.draw(*m_teamShadow);
+        if (m_modeTitle) m_window.draw(*m_modeTitle); if (m_soloButton) m_window.draw(*m_soloButton); if (m_teamButton) m_window.draw(*m_teamButton);
+    }
+    else if (m_currentState == GameState::HERO_SELECTION)
+    {
+        if (m_bkShadow) m_window.draw(*m_bkShadow); if (m_aqShadow) m_window.draw(*m_aqShadow);
+        if (m_selectionTitle) m_window.draw(*m_selectionTitle); if (m_bkPreview) m_window.draw(*m_bkPreview); if (m_aqPreview) m_window.draw(*m_aqPreview); if (m_bkButton) m_window.draw(*m_bkButton); if (m_aqButton) m_window.draw(*m_aqButton);
+    }
+    else if (m_currentState == GameState::GAMEPLAY)
+    {
+        // Draw loot on the ground FIRST (underneath characters)
+        for (auto& loot : m_lootDrops) loot->draw(m_window);
+
+        if (m_hero) { m_hero->draw(m_window); m_hero->drawHealthBar(m_window); m_window.draw(m_controlIndicator); }
+        if (m_ally) { m_ally->draw(m_window); m_ally->drawHealthBar(m_window); }
+        
+        for (auto& enemy : m_enemies) {
+            enemy->draw(m_window);
+            if (!enemy->isBoss()) enemy->drawHealthBar(m_window);
+        }
+
+        for (auto& p : m_projectiles) p->draw(m_window);
+        for (auto& ex : m_explosions) m_window.draw(ex.sprite);
+        
+        drawHUD(); // Boss Bars
+
+        // Gold Counter HUD
+        sf::Text goldText(m_font, "Gold: " + std::to_string(m_gold), 28);
+        goldText.setFillColor(sf::Color(255, 215, 0));
+        goldText.setOutlineColor(sf::Color::Black);
+        goldText.setOutlineThickness(2.f);
+        goldText.setPosition({20.f, 20.f});
+        m_window.draw(goldText);
+
+        if ((m_waveTransitionActive || m_waveStarting) && m_waveClearedText) {
+            m_waveClearedText->setOrigin({m_waveClearedText->getLocalBounds().size.x / 2.f, m_waveClearedText->getLocalBounds().size.y / 2.f});
+            m_waveClearedText->setPosition({m_window.getSize().x / 2.f, m_window.getSize().y / 2.f});
+            m_window.draw(*m_waveClearedText);
+        }
+
+        if (m_isGameOver && m_gameOverText) m_window.draw(*m_gameOverText);
+        if (m_isVictory && m_victoryText) m_window.draw(*m_victoryText);
+    }
+    if (m_isTransitioning) m_window.draw(m_fadeOverlay);
+    m_window.display();
+}
