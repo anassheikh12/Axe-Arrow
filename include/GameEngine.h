@@ -20,11 +20,14 @@ class GameEngine
 public:
     enum class GameState
     {
-        MENU,
+        MAIN_MENU,
         MODE_SELECTION,
         HERO_SELECTION,
-        GAMEPLAY,
-        // Add other states like PAUSE, GAME_OVER later if needed
+        PLAYING,
+        SETTINGS,
+        CODEX,
+        PAUSED,
+        GAME_OVER
     };
 
     GameEngine();
@@ -43,21 +46,35 @@ private:
     void initWindow();
     void initWorld();
     void initMenu();
+    void initCodex();
+    void initSettings();
+    void initPause();
 
     // State-specific handlers
     void handleMenuInput(const sf::Event& event);
     void handleModeSelectionInput(const sf::Event& event);
     void handleHeroSelectionInput(const sf::Event& event);
+    void handleSettingsInput(const sf::Event& event);
+    void handleCodexInput(const sf::Event& event);
+    void handlePauseInput(const sf::Event& event);
     void selectHero();
     void updateCursor(bool hovering);
     void updateMenuStyles();
     void updateModeStyles();
     void updateSelectionStyles();
+    void updateSettingsStyles();
+    void updatePauseStyles();
     void drawMenu();
     void drawHeroSelection();
     void drawBackground();
     void updateView(); // Letterboxing logic
     void startTransition(GameState nextState);
+    void updateBackgroundTexture(const std::string& textureKey);
+
+    void renderSettings();
+    void renderCodex();
+    void renderPause();
+    void renderGameOverSummary();
 
     sf::RenderWindow m_window;
     sf::View         m_view;
@@ -68,7 +85,7 @@ private:
     std::unique_ptr<Hero>  m_hero;
     std::unique_ptr<Hero>  m_ally;
     std::vector<std::unique_ptr<Enemy>> m_enemies;
-    std::unique_ptr<class Map>   m_map;
+    std::unique_ptr<sf::Sprite>  m_backgroundSprite;
 
     GameState m_currentState;
     bool      m_isSolo;
@@ -80,8 +97,53 @@ private:
     std::unique_ptr<sf::Sprite>  m_menuLogo;
     std::unique_ptr<sf::Text>    m_startButton;
     std::unique_ptr<sf::Text>    m_startButtonShadow;
+    std::unique_ptr<sf::Text>    m_codexButton;
+    std::unique_ptr<sf::Text>    m_codexShadow;
+    std::unique_ptr<sf::Text>    m_settingsButton;
+    std::unique_ptr<sf::Text>    m_settingsShadow;
     std::unique_ptr<sf::Text>    m_exitButton;
     std::unique_ptr<sf::Text>    m_exitShadow;
+    
+    // Settings UI elements
+    std::unique_ptr<sf::Text>    m_settingsTitle;
+    std::unique_ptr<sf::Text>    m_musicToggleText;
+    std::unique_ptr<sf::Text>    m_difficultyToggleText;
+    std::unique_ptr<sf::Text>    m_controlsListText;
+    std::unique_ptr<sf::Text>    m_settingsBackButton;
+    bool                         m_isMusicOn = true;
+    bool                         m_isHardMode = false;
+    float                        m_difficultyMultiplier = 1.0f;
+
+    struct CodexEntry {
+        std::string name;
+        std::string tier;
+        std::string hp;
+        std::string damage;
+        std::string cooldown;
+        std::string type;
+        std::string description;
+        std::string textureKey;
+        float scale;
+    };
+
+    // Codex UI elements
+    std::vector<CodexEntry>      m_codexEntries;
+    int                          m_codexIndex = 0;
+    std::unique_ptr<sf::Sprite>  m_codexSprite;
+    std::unique_ptr<sf::Text>    m_codexNameText;
+    std::unique_ptr<sf::Text>    m_codexTierText;
+    std::unique_ptr<sf::Text>    m_codexStatsText;
+    std::unique_ptr<sf::Text>    m_codexLoreText;
+    std::unique_ptr<sf::Text>    m_codexPromptText;
+    sf::RectangleShape           m_codexSpriteBox;
+
+    // Pause UI elements
+    sf::RectangleShape           m_pauseOverlay;
+    std::unique_ptr<sf::Text>    m_pauseTitle;
+    std::unique_ptr<sf::Text>    m_resumeButton;
+    std::unique_ptr<sf::Text>    m_pauseSettingsButton;
+    std::unique_ptr<sf::Text>    m_quitToMenuButton;
+    std::unique_ptr<sf::Text>    m_pauseExitButton;
     
     // Hero Selection UI elements
     std::unique_ptr<sf::Text>    m_selectionTitle;
@@ -116,6 +178,8 @@ private:
     };
     std::vector<Explosion> m_explosions;
 
+
+
     std::vector<std::unique_ptr<Loot>> m_lootDrops;
     int m_gold = 0;
 
@@ -143,6 +207,14 @@ private:
     std::unique_ptr<sf::Text>    m_gameOverText;
     std::unique_ptr<sf::Text>    m_victoryText;
     std::unique_ptr<sf::Text>    m_waveClearedText;
+    
+    // Summary Screen
+    std::unique_ptr<sf::Text>    m_summaryCoinsText;
+    std::unique_ptr<sf::Text>    m_summaryWavesText;
+    std::unique_ptr<sf::Text>    m_summaryPromptText;
+    sf::RectangleShape           m_summaryOverlay;
+    int                          m_maxWaveSurvived = 0;
+    
     float                        m_gameOverTimer = 0.f;
     float                        m_waveTimer = 0.f;
     float                        m_spawnTimer = 0.f;

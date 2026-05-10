@@ -67,6 +67,7 @@ public:
     void setBoss(bool b) { m_isBoss = b; }
     bool isBoss() const { return m_isBoss; }
     void setMaxHealth(float hp) { m_maxHealth = hp; m_currentHealth = hp; }
+    void setAttackDamage(float dmg) { m_attackDamage = dmg; }
     void setStunned(float duration) { m_stunTimer = duration; m_isStunned = true; }
     bool isStunned() const { return m_isStunned; }
 
